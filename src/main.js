@@ -13,7 +13,7 @@ const categoryLogos = { App: '/category-app.svg', IA: '/category-ia.svg', Web: '
 const categoryClasses = { App: 'app', IA: 'ia', Web: 'web', Documento: 'documento' };
 const typeLabels = { entries: 'Entradas', authors: 'Autores', categories: 'Categorías' };
 let data = fallback;
-let state = { view: 'home', query: '', category: 'Todas', author: '', page: 1, admin: false, user: null };
+let state = { view: 'home', query: '', category: 'Todas', author: '', page: 1, admin: false, user: null, users: [] };
 
 async function loadData() {
   try {
@@ -23,6 +23,8 @@ async function loadData() {
     if (state.admin) {
       const entries = await fetch('/api/admin/entries');
       if (entries.ok) data.entries = await entries.json();
+      const users = await fetch('/api/admin/users');
+      if (users.ok) state.users = await users.json();
     }
   } catch { data = fallback; }
 }
@@ -133,10 +135,15 @@ function renderAuthors() {
   return `<section class="page-heading centered"><div><p class="help">Pulsa ⚙️ para filtrar las publicaciones del Autor</p><h1>Autores</h1></div><button class="primary" id="add-author">+ Añade Autor</button></section><div class="authors-grid">${data.authors.map(author => { const email = author['email Autor']; const name = author.Nombre || authorName(email); return `<article class="author-card"><div class="avatar">${esc(name.slice(0, 1))}</div><strong>${esc(name)}</strong><span>${esc(email)}</span><button class="author-filter ${state.author === email ? 'selected' : ''}" data-author="${esc(email)}">${state.author === email ? 'Publicaciones' : '⚙️'}</button>${state.admin ? `<button class="author-edit" data-edit-author="${esc(author['🔒 Row ID'] || '')}" aria-label="Editar autor">Editar</button><button class="author-delete" data-delete-author="${esc(author['🔒 Row ID'] || '')}" aria-label="Eliminar autor">Eliminar</button>` : ''}</article>`; }).join('')}</div>${state.author ? `<section class="author-results"><div class="section-heading"><div><span class="overline">PUBLICACIONES DE AUTOR</span><h2>${esc(authorName(state.author))}</h2></div><button class="text-link" data-clear-author>Limpiar filtro</button></div><div class="entry-list">${authorEntries.map(listRow).join('') || '<div class="empty">Este autor todavía no tiene publicaciones.</div>'}</div></section>` : ''}`;
 }
 
+function roleLabel(role) { return ({ admin: 'Administrador', author: 'Autor', user: 'Usuario' })[role] || role; }
+function renderUsers() {
+  return `<section class="page-heading"><div><span class="overline">ADMINISTRACIÓN</span><h1>Usuarios</h1><p class="muted">Gestiona las cuentas y sus permisos de acceso.</p></div></section><div class="users-table-wrap"><table class="users-table"><thead><tr><th>Nombre</th><th>Email</th><th>Última entrada</th><th>Tipo</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>${state.users.map(user => `<tr><td data-label="Nombre">${esc(user.name || 'Sin nombre')}</td><td data-label="Email">${esc(user.email)}</td><td data-label="Última entrada">${esc(user.last_login ? dateText(user.last_login) : 'Nunca')}</td><td data-label="Tipo"><span class="role-badge role-${esc(user.role)}">${esc(roleLabel(user.role))}</span></td><td class="user-actions"><button class="secondary" data-edit-user="${esc(user.email)}">Editar</button><button class="danger-button" data-delete-user="${esc(user.email)}">Eliminar</button></td></tr>`).join('') || '<tr><td colspan="5" class="empty">No hay usuarios registrados.</td></tr>'}</tbody></table></div>`;
+}
+
 function renderShell() {
   const siteTitle = data.site['Título del sitio'] || 'Píldoras de Innovación';
-  const views = { home: renderHome, entries: renderEntries, categories: renderCategories, authors: renderAuthors };
-  const adminNav = state.admin ? [['home', '⌂', 'Inicio'], ['entries', '♙', 'Entradas'], ['categories', '▣', 'Categorías'], ['authors', '✎', 'Autores']] : [['home', '⌂', 'Inicio'], ['authors', '✎', 'Autores']];
+  const views = { home: renderHome, entries: renderEntries, categories: renderCategories, authors: renderAuthors, users: renderUsers };
+  const adminNav = state.admin ? [['home', '⌂', 'Inicio'], ['entries', '♙', 'Entradas'], ['categories', '▣', 'Categorías'], ['authors', '✎', 'Autores'], ['users', '♙', 'Usuarios']] : [['home', '⌂', 'Inicio'], ['authors', '✎', 'Autores']];
   const account = state.admin ? `<button class="user-chip" id="logout" title="Cerrar sesión"><span class="avatar mini">${esc(authorName(state.user?.email).slice(0, 1))}</span></button>` : '<div class="account-links"><button class="plain-link">Iniciar sesión</button></div>';
   $('#app').innerHTML = `<header class="topbar"><a href="#" class="brand" data-view="home"><img class="brand-logo" src="/pildoras-logo.svg" alt=""><span>${esc(siteTitle)}</span></a><nav>${adminNav.map(([view, icon, label]) => `<button class="nav-item ${state.view === view ? 'active' : ''}" data-view="${view}"><span>${icon}</span>${label}</button>`).join('')}</nav>${account}</header><main>${views[state.view]()}</main><footer><img class="footer-logo" src="/pildoras-logo.svg" alt=""><span>${esc(siteTitle)}</span><span class="footer-note">Recursos que dejan huella.</span></footer>`;
   bindInteractions();
@@ -165,6 +172,8 @@ function bindInteractions() {
   document.querySelectorAll('[data-author]').forEach(button => button.onclick = () => { state.author = button.dataset.author; state.view = 'authors'; state.page = 1; renderShell(); });
   document.querySelectorAll('[data-edit-author]').forEach(button => button.onclick = event => { event.stopPropagation(); openAuthorForm(data.authors.find(author => author['🔒 Row ID'] === button.dataset.editAuthor)); });
   document.querySelectorAll('[data-delete-author]').forEach(button => button.onclick = async event => { event.stopPropagation(); if (!confirm('¿Eliminar este autor?')) return; const response = await fetch(`/api/admin/authors/${encodeURIComponent(button.dataset.deleteAuthor)}`, { method: 'DELETE' }); if (!response.ok) return; await loadData(); renderShell(); });
+  document.querySelectorAll('[data-edit-user]').forEach(button => button.onclick = () => openUserForm(state.users.find(user => user.email === button.dataset.editUser)));
+  document.querySelectorAll('[data-delete-user]').forEach(button => button.onclick = async () => { if (!confirm('¿Eliminar este usuario?')) return; const response = await fetch(`/api/admin/users/${encodeURIComponent(button.dataset.deleteUser)}`, { method: 'DELETE' }); if (!response.ok) { window.alert(await responseError(response, 'No se pudo eliminar el usuario')); return; } await loadData(); renderShell(); });
   document.querySelector('[data-clear-author]')?.addEventListener('click', () => { state.author = ''; renderShell(); });
   const search = $('#search');
   if (search) { search.oninput = event => { state.query = event.target.value; state.page = 1; renderShell(); $('#search')?.focus(); $('#search')?.setSelectionRange(state.query.length, state.query.length); }; search.onkeydown = event => { if (event.key === 'Enter') { state.view = 'entries'; renderShell(); } }; }
@@ -263,6 +272,15 @@ function openAuthorForm(author = {}) {
   });
   modal.querySelector('[data-delete-author-form]')?.addEventListener('click', async () => { if (!confirm('¿Eliminar este autor?')) return; const response = await fetch(`/api/admin/authors/${encodeURIComponent(author['🔒 Row ID'])}`, { method: 'DELETE' }); if (!response.ok) return; modal.remove(); await loadData(); renderShell(); });
   return modal;
+}
+
+function openUserForm(user = {}) {
+  const originalEmail = user.email;
+  const body = `<label>Nombre<input name="name" required value="${esc(user.name)}"></label><label>Email<input name="email" type="email" required value="${esc(user.email)}"></label><label>Tipo<select name="role"><option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Administrador</option><option value="author" ${user.role === 'author' ? 'selected' : ''}>Autor</option><option value="user" ${user.role === 'user' ? 'selected' : ''}>Usuario</option></select></label>`;
+  return formModal('Editar usuario', body, async form => {
+    const response = await fetch(`/api/admin/users/${encodeURIComponent(originalEmail)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: form.get('name'), email: form.get('email'), role: form.get('role') }) });
+    if (!response.ok) throw new Error(await responseError(response, 'No se pudo guardar el usuario'));
+  });
 }
 
 async function renderAdmin() {

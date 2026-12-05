@@ -106,6 +106,7 @@ export function createApp({ pool, oauthClient = new OAuth2Client(process.env.GOO
       user.role = 'admin';
       await pool.query('UPDATE users SET role = $1, updated_at = now() WHERE email = $2', ['admin', email]);
     }
+    await pool.query('UPDATE users SET last_login = now(), updated_at = now() WHERE email = $1', [email]);
     req.session.user = { email: user.email, name: user.name, picture: user.photo, role: user.role, subscribed: user.subscribed };
     delete req.session.authMode;
     res.redirect('/?admin=1');
@@ -127,6 +128,33 @@ export function createApp({ pool, oauthClient = new OAuth2Client(process.env.GOO
   const validType = (req, res, next) => TYPES[req.params.type] ? next() : res.status(404).json({ error: 'Entidad desconocida' });
 
   app.use('/api/admin', requireAdmin);
+  app.get('/api/admin/users', async (req, res, next) => {
+    try {
+      const users = await pool.query('SELECT email, name, photo, role, subscribed, last_login FROM users ORDER BY name NULLS LAST, email');
+      res.json(users.rows);
+    } catch (error) { next(error); }
+  });
+  app.put('/api/admin/users/:email', async (req, res, next) => {
+    try {
+      const email = String(req.body?.email || req.params.email).trim().toLowerCase();
+      const name = String(req.body?.name || '').trim();
+      const role = String(req.body?.role || '').trim().toLowerCase();
+      if (!email || !/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Email inválido' });
+      if (!['admin', 'author', 'user'].includes(role)) return res.status(400).json({ error: 'Tipo de usuario inválido' });
+      const result = await pool.query('UPDATE users SET email = $1, name = $2, role = $3, updated_at = now() WHERE email = $4 RETURNING email, name, photo, role, subscribed, last_login', [email, name, role, String(req.params.email).toLowerCase()]);
+      if (!result.rowCount) return res.status(404).json({ error: 'Usuario no encontrado' });
+      res.json(result.rows[0]);
+    } catch (error) { next(error); }
+  });
+  app.delete('/api/admin/users/:email', async (req, res, next) => {
+    try {
+      const email = String(req.params.email).toLowerCase();
+      if (email === String(req.session.user.email).toLowerCase()) return res.status(400).json({ error: 'No puedes eliminar tu propia cuenta' });
+      const result = await pool.query('DELETE FROM users WHERE email = $1', [email]);
+      if (!result.rowCount) return res.status(404).json({ error: 'Usuario no encontrado' });
+      res.status(204).end();
+    } catch (error) { next(error); }
+  });
   app.post('/api/admin/uploads', async (req, res, next) => {
     try {
       const match = String(req.body?.data || '').match(/^data:([^;]+);base64,(.+)$/);
